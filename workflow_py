@@ -1,0 +1,107 @@
+# main.py
+
+import sys
+sys.stdout.reconfigure(encoding='utf-8')
+
+from dotenv import load_dotenv
+load_dotenv()
+
+from nodes.collect_resume import collect_resume
+from nodes.resume_llm_parser import resume_llm_parser
+from nodes.resume_scoring import resume_scoring
+from nodes.feishu_mapper import feishu_mapper
+from nodes.batch_create_records import batch_create_records
+from nodes.get_tenant_token import get_token
+
+from state import state as StateClass
+
+# 固定表格（无需每次创建）
+FIXED_APP_TOKEN = "DzzEbJiQAazxHGsDdzzcgnO9nog"
+FIXED_TABLE_ID = "tbld2eeqa4FQcfLl"
+
+
+def run_workflow():
+
+    state = StateClass.state.copy()
+
+    # =========================
+    # 输入：拖拽简历文件到终端，或直接回车使用测试文本
+    # =========================
+    file_path = input("📄 拖拽简历文件（PDF/DOCX）到此处，或直接回车使用测试文本：").strip().strip('"').strip("'")
+
+    if file_path:
+        state["resume_file_path"] = file_path
+    else:
+        state["resume_text"] = """
+        张三
+        手机号：13800138000
+        微信：zhangsan_dev
+        邮箱：zhangsan@example.com
+        1999年毕业于清华大学计算机系
+        Python工程师
+        3年腾讯后端开发经验
+        熟悉Python、LangChain、MySQL、Docker
+        拥有CET-6、软考证书
+        """
+
+    # 预设固定表格信息
+    state["app_token"] = FIXED_APP_TOKEN
+    state["table_id"] = FIXED_TABLE_ID
+
+    print("🚀 开始简历处理流程")
+
+    # =========================
+    # Step 1: 简历收集并解析
+    # =========================
+    print("1️⃣ 简历收集并解析...")
+    state.update(collect_resume(state))
+
+    if not state.get("collect_success"):
+        print("❌ 简历收集失败:", state.get("collect_error"))
+        return
+
+    # =========================
+    # Step 2: LLM 结构化抽取
+    # =========================
+    print("2️⃣ LLM 结构化抽取...")
+    state.update(resume_llm_parser(state))
+
+    if not state.get("resume_llm_parser_success"):
+        print("❌ LLM 解析失败")
+        return
+
+    # =========================
+    # Step 3: 评分
+    # =========================
+    print("3️⃣ 评分中...")
+    state.update(resume_scoring(state))
+
+    if not state.get("score_success"):
+        print("❌ 评分失败")
+        return
+
+    # =========================
+    # Step 4: 字段映射优化
+    # =========================
+    print("4️⃣ 字段映射优化...")
+    state.update(feishu_mapper(state))
+
+    # =========================
+    # Step 5: 获取 token 并写入固定表格
+    # =========================
+    print("5️⃣ 获取飞书 token...")
+    state.update(get_token(state))
+
+    print("6️⃣ 写入固定表格...")
+    state["records_to_create"] = [{"fields": state["feishu_data"]}]
+    state.update(batch_create_records(state))
+
+    if state.get("batch_create_success"):
+        print("🎉 全流程完成")
+        print(f"表格链接: https://vcn08gypx2il.feishu.cn/base/{FIXED_APP_TOKEN}?table={FIXED_TABLE_ID}")
+    else:
+        print("❌ 写入失败:", state.get("batch_create_error", "未知错误"))
+
+
+if __name__ == "__main__":
+    run_workflow()
